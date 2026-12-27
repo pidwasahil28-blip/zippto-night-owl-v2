@@ -106,7 +106,7 @@ fixed_night_cost = (
 )
 
 
-# --- HELPER: Format large INR numbers cleanly ---
+
 def fmt_inr(v):
     sign = "-" if v < 0 else ""
     av = abs(v)
@@ -116,7 +116,7 @@ def fmt_inr(v):
         return f"{sign}₹{av/1e5:.2f} L"
     return f"{sign}₹{av:,.0f}"
 
-# --- HELPER: Render one dark SaaS KPI card ---
+
 def kpi_card(title, value, sub, tone="muted"):
     st.markdown(f"""
     <div class="kpi-card">
@@ -127,7 +127,7 @@ def kpi_card(title, value, sub, tone="muted"):
     """, unsafe_allow_html=True)
 
 if page == "Overview":
-    # 1. Compute all 6 mandatory M5 KPIs from filtered data
+   
     n_orders = len(fdf)
     gross_gmv = float(fdf["gmv"].sum())
     net_gmv = gross_gmv + float(fdf["refund_gmv"].sum())
@@ -138,7 +138,7 @@ if page == "Overview":
     cust_orders = fdf.groupby("customer_id", observed=True).size()
     repeat_pct = 100.0 * float((cust_orders >= 2).mean())
 
-    # 2. Top Bento Layout: Left = 2x2 KPI Grid, Right = Highlighted Bar Chart
+   
     left_col, right_col = st.columns([1.0, 1.15], gap="medium")
 
     with left_col:
@@ -175,7 +175,7 @@ if page == "Overview":
             wk["Net GMV"] = wk["gmv"] + wk["ref"]
             wk["label"] = "W" + wk["week_num"].astype(str)
 
-            # Highlight peak week in glowing periwinkle; mute all other weeks with diagonal stripes
+            
             peak_idx = wk[bar_metric].idxmax()
             wk_muted = wk.drop(index=peak_idx)
             wk_peak = wk.loc[[peak_idx]]
@@ -199,5 +199,157 @@ if page == "Overview":
                 yaxis=dict(showgrid=True, gridcolor="rgba(148,163,184,0.08)", tickfont=dict(color="#8B8CA8")),
             )
             st.plotly_chart(fig_bar, width="stretch", config={"displayModeBar": False})
+             
+    st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
+    bot_left, bot_right = st.columns([1.08, 1.0], gap="medium")
+
+    city_palette = {
+        "Bengaluru": "#6C7CFF",
+        "Mumbai": "#38BDF8",
+        "Gurugram": "#FBBF24",
+        "Hyderabad": "#FB7185",
+    }
+
+ 
+    with bot_left:
+        with st.container(border=True):
+            st.markdown("<div style='font-size:15px; font-weight:600; margin-bottom:6px;'>City Order Momentum</div>", unsafe_allow_html=True)
+            stat_col, chart_col = st.columns([0.85, 2.15], gap="small")
+
+            city_wk = (
+                fdf.groupby(["week_num", "city"], observed=True)["order_id"]
+                .count().reset_index(name="orders").sort_values("week_num")
+            )
+            city_wk["label"] = "W" + city_wk["week_num"].astype(str)
+            city_tot = fdf.groupby("city", observed=True).agg(orders=("order_id", "count"), var_cm=("var_cm", "sum")).reset_index()
+
+            with stat_col:
+                for _, row in city_tot.sort_values("orders", ascending=False).iterrows():
+                    c_name = row["city"]
+                    share = 100.0 * row["orders"] / n_orders
+                    c_stores = int(stores_df[(stores_df["city"] == c_name) & (stores_df["night_enabled"])].shape[0])
+                    c_fixed = c_stores * len(launch_wks) * 7 * NIGHT_STORE_COST * arm_share if ("00-04 Night" in sel_bands and launch_wks) else 0.0
+                    c_cm = (row["var_cm"] - c_fixed) / row["orders"] if row["orders"] > 0 else 0.0
+                    tone = "up" if c_cm >= 0 else "down"
+                    st.markdown(f"""
+                    <div style="border-left: 3px solid {city_palette.get(c_name, '#6C7CFF')}; padding-left: 10px; margin: 10px 0;">
+                      <div style="font-size:14px; font-weight:700; color:#F9FAFB;">{share:.1f}% <span class="{tone}" style="font-size:11px;">₹{c_cm:+.0f}/ord</span></div>
+                      <div style="font-size:12px; color:#8B8CA8;">{c_name}</div>
+                    </div>
+                    """, unsafe_allow_html=True)
+
+            with chart_col:
+                fig_line = go.Figure()
+                for c_name in [c for c in city_palette if c in sel_cities]:
+                    sub = city_wk[city_wk["city"] == c_name]
+                    fig_line.add_trace(go.Scatter(
+                        x=sub["label"], y=sub["orders"], name=c_name,
+                        mode="lines+markers",
+                        line=dict(color=city_palette[c_name], width=2.6, shape="spline", smoothing=0.8),
+                        marker=dict(size=5),
+                        hovertemplate=f"{c_name} %{{x}}: <b>%{{y:,}}</b><extra></extra>",
+                    ))
+                fig_line.update_layout(
+                    height=245, showlegend=False,
+                    paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                    margin=dict(l=4, r=8, t=10, b=6),
+                    xaxis=dict(showgrid=False, tickfont=dict(color="#8B8CA8")),
+                    yaxis=dict(side="right", showgrid=True, gridcolor="rgba(148,163,184,0.08)", tickfont=dict(color="#8B8CA8")),
+                )
+                st.plotly_chart(fig_line, width="stretch", config={"displayModeBar": False})
+
+    
+    with bot_right:
+        with st.container(border=True):
+            st.markdown("<div style='font-size:15px; font-weight:600; margin-bottom:6px;'>Cost &amp; Subsidy Breakdown</div>", unsafe_allow_html=True)
+            d_left, d_mid, d_right = st.columns([0.9, 1.5, 1.0], vertical_alignment="center")
+
+            rider_cost_tot = float(fdf["rider_cost_per_order"].sum())
+            pkg_cost_tot = float(n_orders * 7.0)
+            disc_cost_tot = float(fdf["discount"].sum())
+            store_cost_tot = float(fixed_night_cost)
+            total_ops_cost = rider_cost_tot + pkg_cost_tot + disc_cost_tot + store_cost_tot
+            refund_pct = 100.0 * abs(float(fdf["refund_gmv"].sum())) / gross_gmv if gross_gmv > 0 else 0.0
+            fee_rev_tot = float(fdf["delivery_fee"].sum())
+
+            with d_left:
+                for val_txt, lbl in [
+                    (f"₹{total_ops_cost/n_orders:,.1f}", "cost per order"),
+                    (f"{refund_pct:.2f}%", "refund rate"),
+                    (fmt_inr(fee_rev_tot), "delivery fees"),
+                ]:
+                    st.markdown(f"<div style='margin:10px 0;'><div style='font-size:15px; font-weight:700; color:#F9FAFB;'>{val_txt}</div><div style='font-size:11px; color:#8B8CA8;'>{lbl}</div></div>", unsafe_allow_html=True)
+
+            donut_items = [
+                ("Rider Payouts", rider_cost_tot, "#6C7CFF"),
+                ("Night Store Fixed", store_cost_tot, "#A78BFA"),
+                ("Promo Discounts", disc_cost_tot, "#F472B6"),
+                ("Packaging (₹7)", pkg_cost_tot, "#FBBF24"),
+            ]
+            with d_mid:
+                fig_donut = go.Figure(go.Pie(
+                    labels=[x[0] for x in donut_items],
+                    values=[x[1] for x in donut_items],
+                    hole=0.66, sort=False, textinfo="none",
+                    marker=dict(colors=[x[2] for x in donut_items], line=dict(color="#16152B", width=5)),
+                    hovertemplate="%{label}: <b>₹%{value:,.0f}</b> (%{percent})<extra></extra>",
+                ))
+                fig_donut.add_annotation(
+                    text=f"<b>{fmt_inr(total_ops_cost)}</b>", x=0.5, y=0.5,
+                    showarrow=False, font=dict(size=18, color="#F9FAFB"),
+                )
+                fig_donut.update_layout(
+                    height=230, showlegend=False,
+                    paper_bgcolor="rgba(0,0,0,0)", margin=dict(l=4, r=4, t=4, b=4),
+                )
+                st.plotly_chart(fig_donut, width="stretch", config={"displayModeBar": False})
+
+            with d_right:
+                for name, val, col_hex in donut_items:
+                    st.markdown(f"""
+                    <div style="border-left: 3px solid {col_hex}; padding-left: 8px; margin: 9px 0;">
+                      <div style="font-size:11px; color:#8B8CA8;">{name}</div>
+                      <div style="font-size:13px; font-weight:700; color:#F9FAFB;">{fmt_inr(val)}</div>
+                    </div>
+                    """, unsafe_allow_html=True)
+
+   
+    st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
+    with st.container(border=True):
+        dd_head, dd_city_box = st.columns([2.6, 1.0], vertical_alignment="center")
+        with dd_head:
+            st.markdown("<div style='font-size:15px; font-weight:600;'>Store-Level Drill-Down</div>", unsafe_allow_html=True)
+        with dd_city_box:
+            drill_city = st.selectbox("Inspect City", sel_cities, label_visibility="collapsed")
+
+        sub_c = fdf[fdf["city"] == drill_city]
+        st_agg = (
+            sub_c.groupby("store_id", observed=True)
+            .agg(Orders=("order_id", "count"), gmv=("gmv", "sum"), ref=("refund_gmv", "sum"),
+                 on_time=("on_time", "mean"), var_cm=("var_cm", "sum"))
+            .reset_index()
+        )
+        st_tbl = stores_df[stores_df["city"] == drill_city].merge(st_agg, on="store_id", how="left").fillna(0)
+        n_nights = len(launch_wks) * 7 if ("00-04 Night" in sel_bands and launch_wks) else 0
+        st_tbl["Fixed Cost"] = st_tbl["night_enabled"].apply(lambda x: n_nights * NIGHT_STORE_COST * arm_share if x else 0.0)
+        st_tbl["Net GMV"] = st_tbl["gmv"] + st_tbl["ref"]
+        st_tbl["On-Time %"] = st_tbl["on_time"] * 100.0
+        st_tbl["CM / Order"] = st_tbl.apply(lambda r: (r["var_cm"] - r["Fixed Cost"]) / r["Orders"] if r["Orders"] > 0 else 0.0, axis=1)
+        st_tbl["Total CM"] = st_tbl["var_cm"] - st_tbl["Fixed Cost"]
+
+        st.dataframe(
+            st_tbl[["store_id", "night_enabled", "Orders", "Net GMV", "On-Time %", "CM / Order", "Total CM"]].rename(
+                columns={"store_id": "Store ID", "night_enabled": "Night Enabled"}
+            ),
+            width="stretch", hide_index=True,
+            column_config={
+                "Orders": st.column_config.NumberColumn(format="%d"),
+                "Net GMV": st.column_config.NumberColumn(format="₹%,.0f"),
+                "On-Time %": st.column_config.NumberColumn(format="%.1f%%"),
+                "CM / Order": st.column_config.NumberColumn(format="₹%+.2f"),
+                "Total CM": st.column_config.NumberColumn(format="₹%+,.0f"),
+            },
+        )
+
 
 
