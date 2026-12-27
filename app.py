@@ -380,10 +380,45 @@ elif page == "Data & 12 Qs":
     with d_right:
         with st.container(border=True):
             st.markdown("<div style='font-size:15px; font-weight:600; margin-bottom:6px;'>M1 Data Quality Issue Log (Before → After)</div>", unsafe_allow_html=True)
-            dq_df = pd.DataFrame([
-                {"Issue": "Mixed UTC & IST timestamps", "Affected": "102,224 raw rows", "Fix Applied": "Added +05:30 IST shift to legacy_pos before night/launch tagging", "Before → After": "102,224 UTC → 0 UTC"},
-                {"Issue": "Dirty city spellings", "Affected": "102,359 raw rows", "Fix Applied": "Mapped 13 variants (BLR, Bombay, Gurgaon, spaces) to 4 cities", "Before → After": "13 variants → 4 cities"},
-                {"Issue": "Duplicate order rows", "Affected": "3,702 extra rows", "Fix Applied": "ROW_NUMBER() by order_id (catches 2,569 cross-system/spelling dups)", "Before → After
+                       dq_df = pd.DataFrame([
+                {
+                    "Issue": "Mixed UTC & IST timestamps",
+                    "Affected": "102,224 raw rows",
+                    "Fix Applied": "Added +05:30 IST shift to legacy_pos before night/launch tagging",
+                    "Before → After": "102,224 UTC → 0 UTC",
+                },
+                {
+                    "Issue": "Dirty city spellings",
+                    "Affected": "102,359 raw rows",
+                    "Fix Applied": "Mapped 13 variants (BLR, Bombay, Gurgaon, spaces) to 4 cities",
+                    "Before → After": "13 variants → 4 cities",
+                },
+                {
+                    "Issue": "Duplicate order rows",
+                    "Affected": "3,702 extra rows",
+                    "Fix Applied": "ROW_NUMBER() by order_id (catches 2,569 cross-system/spelling dups)",
+                    "Before → After": "340,249 → 336,547",
+                },
+                {
+                    "Issue": "Test orders",
+                    "Affected": "917 raw (900 dedup)",
+                    "Fix Applied": "Filtered is_test = False (absent from experiment_assignment)",
+                    "Before → After": "336,547 → 335,647",
+                },
+                {
+                    "Issue": "Cancelled orders",
+                    "Affected": "8,661 dedup rows",
+                    "Fix Applied": "Excluded status = 'CANCELLED' (all have NULL delivered_minutes)",
+                    "Before → After": "335,647 → 326,986",
+                },
+                {
+                    "Issue": "Negative refund rows",
+                    "Affected": "10,005 clean rows",
+                    "Fix Applied": "Stripped '-R' suffix to link each refund to parent delivered order",
+                    "Before → After": "316,981 delivered + 10,005 refunds",
+                },
+            ])
+
 
 elif page == "CFO Memo":
     m_left, m_right = st.columns([1.4, 1.0], gap="medium")
