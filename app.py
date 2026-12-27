@@ -350,6 +350,97 @@ if page == "Overview":
                 "Total CM": st.column_config.NumberColumn(format="₹%+,.0f"),
             },
         )
+        # --- BLOCK 6A: DATA QUALITY AUDIT (M1) & THE 12 QUESTIONS (M3) ---
+elif page == "Data & 12 Qs":
+    d_left, d_right = st.columns([0.95, 1.35], gap="medium")
+
+    with d_left:
+        with st.container(border=True):
+            st.markdown("<div style='font-size:15px; font-weight:600; margin-bottom:6px;'>Raw-to-Clean Data Funnel</div>", unsafe_allow_html=True)
+            fig_fun = go.Figure(go.Funnel(
+                y=[
+                    "Raw orders.csv",
+                    "Deduplicated (-3,702)",
+                    "Non-Test (-900)",
+                    "Non-Cancelled (-8,661)",
+                    "Clean Delivered (-10,005 Ref)",
+                ],
+                x=[340249, 336547, 335647, 326986, 316981],
+                textinfo="value+percent initial",
+                marker=dict(color=["#2F2E57", "#4F5BD5", "#6C7CFF", "#A78BFA", "#34D399"]),
+            ))
+            fig_fun.update_layout(
+                height=310, showlegend=False,
+                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                margin=dict(l=8, r=8, t=8, b=8),
+                font=dict(color="#CBD5E1", size=11),
+            )
+            st.plotly_chart(fig_fun, width="stretch", config={"displayModeBar": False})
+
+    with d_right:
+        with st.container(border=True):
+            st.markdown("<div style='font-size:15px; font-weight:600; margin-bottom:6px;'>M1 Data Quality Issue Log (Before → After)</div>", unsafe_allow_html=True)
+            dq_df = pd.DataFrame([
+                {"Issue": "Mixed UTC & IST timestamps", "Affected": "102,224 raw rows", "Fix Applied": "Added +05:30 IST shift to legacy_pos before night/launch tagging", "Before → After": "102,224 UTC → 0 UTC"},
+                {"Issue": "Dirty city spellings", "Affected": "102,359 raw rows", "Fix Applied": "Mapped 13 variants (BLR, Bombay, Gurgaon, spaces) to 4 cities", "Before → After": "13 variants → 4 cities"},
+                {"Issue": "Duplicate order rows", "Affected": "3,702 extra rows", "Fix Applied": "ROW_NUMBER() by order_id (catches 2,569 cross-system/spelling dups)", "Before → After
+
+elif page == "CFO Memo":
+    m_left, m_right = st.columns([1.4, 1.0], gap="medium")
+
+    with m_left:
+        with st.container(border=True):
+            st.markdown("""
+            <div style="border-left: 3px solid #6C7CFF; padding-left: 12px; margin-bottom: 14px;">
+              <div style="font-size:11px; text-transform:uppercase; letter-spacing:0.06em; color:#A5B4FC; font-weight:600;">M6 · Executive Decision Brief</div>
+              <div style="font-size:18px; font-weight:700; color:#F9FAFB;">Conditional Keep: End Free Delivery &amp; Focus on Bengaluru + Mumbai</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+            st.markdown("""
+**Decision:** Do **not** shut down Night Owl nationwide, and do **not** keep free night delivery.
+1. **End the free-delivery waiver immediately** and restore the standard ₹25 night fee across all users.
+2. **Retain night operations in Bengaluru and Mumbai**, where order density already exceeds break-even under paid delivery.
+3. **Pause or consolidate Hyderabad and Gurugram** (cut from 4 night stores per city to a 1-store pilot hub until density reaches ≥38 orders/store-night).
+
+**Three Pieces of Evidence**
+* **1. Losses are concentrated in two thin cities (-₹6.32L total over 8 weeks):** Night delivery averages **-₹21.52/order** due to ₹58 rider payouts, ₹2,300/store-night fixed costs, and smaller baskets (₹475 vs. ₹575 day). However, **Hyderabad (-₹52.14/order, 22.6 orders/store-night)** and **Gurugram (-₹50.65/order, 23.4/store-night)** drive **84% (-₹5.29L)** of total burn, while **Bengaluru (-₹1.77)** and **Mumbai (-₹9.41)** are near break-even despite subsidizing half of all users.
+* **2. Free delivery triggered a novelty spike, not a lasting habit:** Across 42,000 cleanly randomized users (SRM *p*=0.339, pre-launch *p*=0.826), weekly order lift collapsed from **+36.6% in Week 9 to -0.03% in Week 16**. It failed to lift night conversion (*p*=0.377) or AOV (*p*=0.707), while slashing night variable margin by **-31.0% (-₹12.48/user, *p*<10⁻⁴⁷)** and total margin by **-₹7.47/user (*p*=0.020)**.
+* **3. Paid night orders are already profitable at Tier-1 density:** Control orders generate **+₹61.99 variable CM/order**, setting break-even at **37.1 orders/store-night** (`₹2,300 / ₹61.99`). Bengaluru (45.0) and Mumbai (40.1) already clear that bar with an **85.7% repeat rate** and **80.3% on-time SLA**—ending the waiver flips both cities cash-positive immediately.
+
+**Key Risks & Mitigations**
+* **Churn when ending free delivery:** Replace blanket free delivery with a **₹600+ Minimum Order Value (MOV) threshold** to lift AOV instead of subsidizing small baskets.
+* **Elevated night refunds (2.72% vs. 1.81% day):** Audit night pick-pack accuracy and late-night stockouts; closing the gap to daytime levels recovers ~₹1.27L per 8 weeks.
+* **Competitor loss in Hyderabad/Gurugram:** Test 1 consolidated dark-store hub per city before committing to a full exit.
+            """)
+
+    with m_right:
+        with st.container(border=True):
+            st.markdown("<div style='font-size:15px; font-weight:600; margin-bottom:10px;'>M7 · AI Judgment &amp; Verification Log</div>", unsafe_allow_html=True)
+            for border_col, heading, body in [
+                (
+                    "#6C7CFF",
+                    "1. Where AI Helped",
+                    "Accelerated schema profiling, DuckDB/PostgreSQL CTE drafting, statistical test scaffolding (SRM chi-square, Welch t-tests, 95% CIs), and custom Plotly/Streamlit layout iteration.",
+                ),
+                (
+                    "#34D399",
+                    "2. How Every Number Was Verified",
+                    "Dual-engine reconciliation: every one of the 12 questions was computed independently in DuckDB SQL and Pandas and matched to the exact decimal. Invariant checks confirmed 0 city-to-store mismatches, 0 monetary conflicts inside duplicates, and exact 56-night delivered boundaries.",
+                ),
+                (
+                    "#FB7185",
+                    "3. Where Naive / AI Logic Was Wrong (and Caught)",
+                    "Standard exact-row deduplication caught only 1,133 duplicates—missing 2,569 hidden duplicates logged across mismatched city spellings (Mumbai vs mumbai) and dual timestamps (legacy_pos UTC vs app IST shifted by +05:30). Also, a direct order_id join matched 0 refunds because refund IDs carried a '-R' suffix, and 36 refunds spilled onto 2026-11-23 (which would have inflated store-nights from 56 to 57). Profiling raw edge cases caught all three before computing Q1–Q12.",
+                ),
+            ]:
+                st.markdown(f"""
+                <div style="border-left: 3px solid {border_col}; background: #111024; border-radius: 8px; padding: 12px 14px; margin-bottom: 12px;">
+                  <div style="font-size:13px; font-weight:700; color:#F9FAFB; margin-bottom:4px;">{heading}</div>
+                  <div style="font-size:12.5px; color:#CBD5E1; line-height:1.5;">{body}</div>
+                </div>
+                """, unsafe_allow_html=True)
+
 
 
 
