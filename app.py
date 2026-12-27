@@ -717,8 +717,8 @@ elif page == "Data & 12 Qs":
             )
             st.plotly_chart(fig_fun, width="stretch", config={"displayModeBar": False})
 
-  with d_right:
-        with st.container(border=True):
+      with d_right:
+          with st.container(border=True):
             st.markdown(
                 "<div style='font-size:15px; font-weight:600; margin-bottom:6px;'>M1 Data Quality Issue Log (Before → After)</div>",
                 unsafe_allow_html=True,
