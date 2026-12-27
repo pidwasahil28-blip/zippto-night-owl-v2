@@ -1,6 +1,8 @@
 from pathlib import Path
 import pandas as pd
 import streamlit as st
+import plotly.graph_objects as go
+
 
 st.set_page_config(page_title="Zippto Night Owl", layout="wide", initial_sidebar_state="collapsed")
 
@@ -104,5 +106,98 @@ fixed_night_cost = (
 )
 
 
-st.caption(f"Filtered: {len(fdf):,} orders | Night Store Fixed Cost: ₹{fixed_night_cost:,.0f}")
+# --- HELPER: Format large INR numbers cleanly ---
+def fmt_inr(v):
+    sign = "-" if v < 0 else ""
+    av = abs(v)
+    if av >= 1e7:
+        return f"{sign}₹{av/1e7:.2f} Cr"
+    if av >= 1e5:
+        return f"{sign}₹{av/1e5:.2f} L"
+    return f"{sign}₹{av:,.0f}"
+
+# --- HELPER: Render one dark SaaS KPI card ---
+def kpi_card(title, value, sub, tone="muted"):
+    st.markdown(f"""
+    <div class="kpi-card">
+      <div class="kpi-title">{title}</div>
+      <div class="kpi-val">{value}</div>
+      <div class="kpi-sub {tone}">{sub}</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+if page == "Overview":
+    # 1. Compute all 6 mandatory M5 KPIs from filtered data
+    n_orders = len(fdf)
+    gross_gmv = float(fdf["gmv"].sum())
+    net_gmv = gross_gmv + float(fdf["refund_gmv"].sum())
+    aov = gross_gmv / n_orders
+    total_cm = float(fdf["var_cm"].sum()) - fixed_night_cost
+    cm_per_order = total_cm / n_orders
+    on_time_pct = 100.0 * float(fdf["on_time"].mean())
+    cust_orders = fdf.groupby("customer_id", observed=True).size()
+    repeat_pct = 100.0 * float((cust_orders >= 2).mean())
+
+    # 2. Top Bento Layout: Left = 2x2 KPI Grid, Right = Highlighted Bar Chart
+    left_col, right_col = st.columns([1.0, 1.15], gap="medium")
+
+    with left_col:
+        r1c1, r1c2 = st.columns(2, gap="medium")
+        with r1c1:
+            kpi_card("Net GMV", fmt_inr(net_gmv), f"{n_orders:,} orders · AOV ₹{aov:,.0f}", "up")
+        with r1c2:
+            cm_tone = "up" if cm_per_order >= 0 else "down"
+            kpi_card("Margin / Order", f"₹{cm_per_order:+,.2f}", f"Total CM {fmt_inr(total_cm)}", cm_tone)
+
+        st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
+
+        r2c1, r2c2 = st.columns(2, gap="medium")
+        with r2c1:
+            sla_tone = "up" if on_time_pct >= 75 else "muted"
+            kpi_card("On-Time SLA", f"{on_time_pct:.1f}%", "Delivered ≤ promised min", sla_tone)
+        with r2c2:
+            kpi_card("Repeat Rate (2+)", f"{repeat_pct:.1f}%", f"{len(cust_orders):,} active customers", "up")
+
+    with right_col:
+        with st.container(border=True):
+            ch_head, ch_pick = st.columns([2.2, 1.0], vertical_alignment="center")
+            with ch_head:
+                st.markdown("<div style='font-size:15px; font-weight:600;'>Weekly Performance</div>", unsafe_allow_html=True)
+            with ch_pick:
+                bar_metric = st.selectbox("Metric", ["Orders", "Net GMV"], label_visibility="collapsed")
+
+            wk = (
+                fdf.groupby("week_num", observed=True)
+                .agg(Orders=("order_id", "count"), gmv=("gmv", "sum"), ref=("refund_gmv", "sum"))
+                .reset_index()
+                .sort_values("week_num")
+            )
+            wk["Net GMV"] = wk["gmv"] + wk["ref"]
+            wk["label"] = "W" + wk["week_num"].astype(str)
+
+            # Highlight peak week in glowing periwinkle; mute all other weeks with diagonal stripes
+            peak_idx = wk[bar_metric].idxmax()
+            wk_muted = wk.drop(index=peak_idx)
+            wk_peak = wk.loc[[peak_idx]]
+
+            fig_bar = go.Figure()
+            fig_bar.add_trace(go.Bar(
+                x=wk_muted["label"], y=wk_muted[bar_metric], name="Other Weeks",
+                marker=dict(color="#1D1C38", pattern=dict(shape="/", fgcolor="#2F2E57", solidity=0.25), cornerradius=8),
+                hovertemplate="%{x}: <b>%{y:,.0f}</b><extra></extra>",
+            ))
+            fig_bar.add_trace(go.Bar(
+                x=wk_peak["label"], y=wk_peak[bar_metric], name="Peak Week",
+                marker=dict(color="#6C7CFF", cornerradius=8),
+                hovertemplate="%{x} (Peak): <b>%{y:,.0f}</b><extra></extra>",
+            ))
+            fig_bar.update_layout(
+                height=230, barmode="overlay", showlegend=False,
+                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                margin=dict(l=8, r=8, t=12, b=8),
+                xaxis=dict(categoryorder="array", categoryarray=wk["label"].tolist(), showgrid=False, tickfont=dict(color="#8B8CA8")),
+                yaxis=dict(showgrid=True, gridcolor="rgba(148,163,184,0.08)", tickfont=dict(color="#8B8CA8")),
+            )
+            st.plotly_chart(fig_bar, width="stretch", config={"displayModeBar": False})
+
 
