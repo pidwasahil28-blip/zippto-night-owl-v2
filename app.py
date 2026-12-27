@@ -717,9 +717,12 @@ elif page == "Data & 12 Qs":
             )
             st.plotly_chart(fig_fun, width="stretch", config={"displayModeBar": False})
 
-    with d_right:
+        with d_right:
         with st.container(border=True):
-            st.markdown("<div style='font-size:15px; font-weight:600; margin-bottom:6px;'>M1 Data Quality Issue Log (Before → After)</div>", unsafe_allow_html=True)
+            st.markdown(
+                "<div style='font-size:15px; font-weight:600; margin-bottom:6px;'>M1 Data Quality Issue Log (Before → After)</div>",
+                unsafe_allow_html=True,
+            )
             dq_df = pd.DataFrame([
                 {
                     "Issue": "Mixed UTC & IST timestamps",
@@ -758,6 +761,8 @@ elif page == "Data & 12 Qs":
                     "Before → After": "316,981 delivered + 10,005 refunds",
                 },
             ])
+            st.dataframe(dq_df, width="stretch", hide_index=True, height=305)
+
 
 
 elif page == "CFO Memo":
