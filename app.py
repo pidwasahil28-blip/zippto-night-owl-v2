@@ -2,6 +2,9 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 import plotly.graph_objects as go
+from scipy import stats
+import numpy as np
+
 
 
 st.set_page_config(page_title="Zippto Night Owl", layout="wide", initial_sidebar_state="collapsed")
@@ -350,7 +353,344 @@ if page == "Overview":
                 "Total CM": st.column_config.NumberColumn(format="₹%+,.0f"),
             },
         )
-        # --- BLOCK 6A: DATA QUALITY AUDIT (M1) & THE 12 QUESTIONS (M3) ---
+
+elif page == "Unit Economics":
+    GM_RATE, PKG_COST = 0.22, 7.0
+    post = orders_df[orders_df["since_launch"] & orders_df["city"].isin(sel_cities)]
+    post_night = post[post["time_band"] == "night"]
+    post_day = post[post["time_band"] == "day"]
+    n_stores = int(
+        stores_df[stores_df["night_enabled"] & stores_df["city"].isin(sel_cities)].shape[0]
+    )
+
+    u_left, u_right = st.columns([1.05, 1.0], gap="medium")
+
+   
+    with u_left:
+        with st.container(border=True):
+            wh, wp = st.columns([2.0, 1.2], vertical_alignment="center")
+            with wh:
+                st.markdown(
+                    "<div style='font-size:15px; font-weight:600;'>Per-Order P&amp;L Waterfall</div>",
+                    unsafe_allow_html=True,
+                )
+            with wp:
+                wf_band = st.selectbox(
+                    "Band", ["Night (00–04)", "Day (04–24)"], label_visibility="collapsed"
+                )
+
+            src = post_night if wf_band.startswith("Night") else post_day
+            nr = float(src["net_rev"].mean())
+            rc = -float(src["rider_cost_per_order"].mean())
+            pc = -PKG_COST
+            sc = -(n_stores * 56 * NIGHT_STORE_COST / len(src)) if wf_band.startswith("Night") else 0.0
+            cm = nr + rc + pc + sc
+
+            fig_wf = go.Figure(go.Waterfall(
+                measure=["relative", "relative", "relative", "relative", "total"],
+                x=["Net Rev", "Rider", "Packaging", "Night Store", "Margin"],
+                y=[nr, rc, pc, sc, cm],
+                text=[f"₹{v:+.1f}" for v in [nr, rc, pc, sc, cm]],
+                textposition="outside",
+                increasing=dict(marker=dict(color="#34D399")),
+                decreasing=dict(marker=dict(color="#FB7185")),
+                totals=dict(marker=dict(color="#6C7CFF" if cm >= 0 else "#E11D48")),
+                connector=dict(line=dict(color="rgba(148,163,184,0.25)")),
+            ))
+            fig_wf.update_layout(
+                height=290, showlegend=False,
+                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                margin=dict(l=8, r=8, t=20, b=8),
+                yaxis=dict(gridcolor="rgba(148,163,184,0.08)", tickfont=dict(color="#8B8CA8")),
+                xaxis=dict(tickfont=dict(color="#CBD5E1")),
+            )
+            st.plotly_chart(fig_wf, width="stretch", config={"displayModeBar": False})
+
+    
+    with u_right:
+        with st.container(border=True):
+            st.markdown(
+                "<div style='font-size:15px; font-weight:600; margin-bottom:6px;'>Margin / Order by Hour Band</div>",
+                unsafe_allow_html=True,
+            )
+            hb = (
+                post.groupby("hour_band", observed=True)
+                .agg(orders=("order_id", "count"), var_cm=("var_cm", "sum"))
+                .reset_index()
+            )
+            hb["fixed"] = np.where(
+                hb["hour_band"] == "00-04 Night", n_stores * 56 * NIGHT_STORE_COST, 0.0
+            )
+            hb["cm"] = (hb["var_cm"] - hb["fixed"]) / hb["orders"]
+            hb["idx"] = hb["hour_band"].map({b: i for i, b in enumerate(band_order)})
+            hb = hb.sort_values("idx")
+
+            fig_hb = go.Figure(go.Bar(
+                x=hb["hour_band"], y=hb["cm"],
+                marker=dict(
+                    color=["#FB7185" if v < 0 else "#6C7CFF" for v in hb["cm"]],
+                    cornerradius=8,
+                ),
+                text=[f"₹{v:+.1f}" for v in hb["cm"]], textposition="outside",
+                hovertemplate="%{x}: <b>₹%{y:+.2f}/order</b><extra></extra>",
+            ))
+            fig_hb.add_hline(y=0, line_color="#475569", line_width=1)
+            fig_hb.update_layout(
+                height=290, showlegend=False,
+                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                margin=dict(l=8, r=8, t=20, b=8),
+                yaxis=dict(gridcolor="rgba(148,163,184,0.08)", tickfont=dict(color="#8B8CA8")),
+                xaxis=dict(tickfont=dict(color="#8B8CA8", size=11)),
+            )
+            st.plotly_chart(fig_hb, width="stretch", config={"displayModeBar": False})
+
+
+    st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
+    with st.container(border=True):
+        st.markdown(
+            "<div style='font-size:15px; font-weight:600; margin-bottom:8px;'>CFO Turnaround Simulator (8-Week Night P&amp;L)</div>",
+            unsafe_allow_html=True,
+        )
+        s1, s2, s3 = st.columns([1.4, 1.0, 1.0])
+        with s1:
+            sim_cities = st.multiselect("Keep Night Active In", all_cities, default=["Bengaluru", "Mumbai"])
+        with s2:
+            sim_fee = st.slider("Universal Night Fee (₹)", 0, 45, 25, step=5)
+        with s3:
+            sim_store_cost = st.slider("Store Cost / Night (₹)", 1500, 2300, 2300, step=100)
+
+        all_post_night = orders_df[orders_df["since_launch"] & (orders_df["time_band"] == "night")]
+        sim_rows = []
+        for city in all_cities:
+            sub = all_post_night[all_post_night["city"] == city]
+            base_cm = float(sub["var_cm"].sum()) - (4 * 56 * NIGHT_STORE_COST)
+            if city in sim_cities:
+                sim_ord = len(sub) * (1.0 - max(0, sim_fee - 25) * 0.006)
+                goods_gm = float((GM_RATE * (sub["gmv"] - sub["discount"])).mean())
+                sim_cm = sim_ord * (goods_gm + sim_fee - 58.0 - PKG_COST) - (4 * 56 * sim_store_cost)
+            else:
+                sim_cm = 0.0
+            sim_rows.append({"City": city, "Baseline": base_cm, "Simulated": sim_cm})
+
+        sim_df = pd.DataFrame(sim_rows)
+        base_tot, sim_tot = sim_df["Baseline"].sum(), sim_df["Simulated"].sum()
+        swing_ann = (sim_tot - base_tot) * (52.0 / 8.0)
+
+        m1, m2, m3 = st.columns(3, gap="medium")
+        with m1:
+            kpi_card("Current 8-Wk Night P&L", fmt_inr(base_tot), "All 4 cities + 50% free delivery", "down")
+        with m2:
+            kpi_card(
+                "Simulated 8-Wk Night P&L",
+                fmt_inr(sim_tot),
+                f"Net swing {fmt_inr(sim_tot - base_tot)}",
+                "up" if sim_tot >= 0 else "down",
+            )
+        with m3:
+            kpi_card(
+                "Annualized P&L Impact",
+                fmt_inr(swing_ann),
+                "52-week run-rate improvement",
+                "up" if swing_ann >= 0 else "down",
+            )
+
+        fig_sim = go.Figure()
+        fig_sim.add_trace(go.Bar(
+            name="Actual Baseline", x=sim_df["City"], y=sim_df["Baseline"],
+            marker=dict(color="#FB7185", cornerradius=6),
+        ))
+        fig_sim.add_trace(go.Bar(
+            name="Simulated Policy", x=sim_df["City"], y=sim_df["Simulated"],
+            marker=dict(color="#34D399", cornerradius=6),
+        ))
+        fig_sim.add_hline(y=0, line_color="#475569")
+        fig_sim.update_layout(
+            barmode="group", height=240,
+            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+            margin=dict(l=8, r=8, t=24, b=8),
+            legend=dict(orientation="h", y=1.12, x=1, xanchor="right"),
+            yaxis=dict(gridcolor="rgba(148,163,184,0.08)", tickfont=dict(color="#8B8CA8")),
+        )
+        st.plotly_chart(fig_sim, width="stretch", config={"displayModeBar": False})
+
+elif page == "Experiment":
+    exp_sub = exp_df[exp_df["city"].isin(sel_cities)].copy()
+    ord_sub = orders_df[orders_df["city"].isin(sel_cities)]
+
+    pre_u = (
+        ord_sub[~ord_sub["since_launch"]]
+        .groupby("customer_id", observed=True)
+        .agg(pre_orders=("order_id", "count"))
+    )
+    post_n_u = (
+        ord_sub[ord_sub["since_launch"] & (ord_sub["time_band"] == "night")]
+        .groupby("customer_id", observed=True)
+        .agg(night_orders=("order_id", "count"), night_var_cm=("var_cm", "sum"))
+    )
+    post_a_u = (
+        ord_sub[ord_sub["since_launch"]]
+        .groupby("customer_id", observed=True)
+        .agg(post_orders=("order_id", "count"), post_var_cm=("var_cm", "sum"))
+    )
+
+    u = (
+        exp_sub.merge(pre_u, on="customer_id", how="left")
+        .merge(post_n_u, on="customer_id", how="left")
+        .merge(post_a_u, on="customer_id", how="left")
+        .fillna({
+            "pre_orders": 0,
+            "night_orders": 0,
+            "night_var_cm": 0.0,
+            "post_orders": 0,
+            "post_var_cm": 0.0,
+        })
+    )
+    u["night_conv"] = (u["night_orders"] > 0).astype(int)
+
+    t_u = u[u["experiment_group"] == "free_delivery"]
+    c_u = u[u["experiment_group"] == "control"]
+    n_t, n_c = len(t_u), len(c_u)
+
+   
+    _, p_srm = stats.chisquare([n_t, n_c], f_exp=[(n_t + n_c) / 2, (n_t + n_c) / 2])
+    _, p_pre = stats.ttest_ind(t_u["pre_orders"], c_u["pre_orders"], equal_var=False)
+    ct_city = pd.crosstab(u["city"], u["experiment_group"])
+    p_city = stats.chi2_contingency(ct_city)[1] if ct_city.shape[0] > 1 else 1.0
+    lift_all = 100.0 * (t_u["night_orders"].mean() - c_u["night_orders"].mean()) / c_u["night_orders"].mean()
+
+    r1, r2, r3, r4 = st.columns(4, gap="medium")
+    with r1:
+        kpi_card(
+            "SRM 50/50 Split", "PASS" if p_srm > 0.05 else "FAIL",
+            f"{100*n_t/(n_t+n_c):.2f}% / {100*n_c/(n_t+n_c):.2f}% · p={p_srm:.3f}",
+            "up" if p_srm > 0.05 else "down",
+        )
+    with r2:
+        kpi_card(
+            "City Balance", "PASS" if p_city > 0.05 else "FAIL",
+            f"{len(sel_cities)} cities · p={p_city:.3f}",
+            "up" if p_city > 0.05 else "down",
+        )
+    with r3:
+        kpi_card(
+            "Pre-Launch Balance", "PASS" if p_pre > 0.05 else "FAIL",
+            f"{t_u['pre_orders'].mean():.2f} vs {c_u['pre_orders'].mean():.2f} · p={p_pre:.3f}",
+            "up" if p_pre > 0.05 else "down",
+        )
+    with r4:
+        kpi_card("8-Wk Night Order Lift", f"{lift_all:+.2f}%", "Decayed to ~0% by Week 16", "down")
+
+    # 2. Weekly Novelty Decay + Treatment Effect Forest Plot
+    st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
+    e_left, e_right = st.columns([1.05, 1.0], gap="medium")
+
+    post_n_ord = ord_sub[ord_sub["since_launch"] & (ord_sub["time_band"] == "night")]
+    wk_exp = (
+        post_n_ord.groupby(["week_num", "experiment_group"], observed=True)
+        .size().unstack(fill_value=0)
+        .reindex(columns=["free_delivery", "control"], fill_value=0)
+        .reset_index()
+    )
+    wk_exp["lift"] = (
+        100.0
+        * ((wk_exp["free_delivery"] / n_t) - (wk_exp["control"] / n_c))
+        / (wk_exp["control"] / n_c)
+    )
+    wk_exp["label"] = "W" + wk_exp["week_num"].astype(str)
+
+    with e_left:
+        with st.container(border=True):
+            st.markdown(
+                "<div style='font-size:15px; font-weight:600; margin-bottom:6px;'>Weekly Novelty Decay (% Lift vs. Control)</div>",
+                unsafe_allow_html=True,
+            )
+            bar_cols = [
+                "#6C7CFF" if v > 15 else ("#A78BFA" if v > 0 else "#FB7185")
+                for v in wk_exp["lift"]
+            ]
+            fig_nov = go.Figure(go.Bar(
+                x=wk_exp["label"], y=wk_exp["lift"],
+                marker=dict(color=bar_cols, cornerradius=8),
+                text=[f"{v:+.1f}%" for v in wk_exp["lift"]], textposition="outside",
+                hovertemplate="%{x}: <b>%{y:+.2f}% lift</b><extra></extra>",
+            ))
+            fig_nov.add_hline(y=0, line_color="#475569")
+            fig_nov.update_layout(
+                height=310, showlegend=False,
+                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                margin=dict(l=8, r=8, t=18, b=8),
+                yaxis=dict(gridcolor="rgba(148,163,184,0.08)", tickfont=dict(color="#8B8CA8")),
+                xaxis=dict(tickfont=dict(color="#8B8CA8")),
+            )
+            st.plotly_chart(fig_nov, width="stretch", config={"displayModeBar": False})
+
+    nt_o = post_n_ord[post_n_ord["experiment_group"] == "free_delivery"]
+    nc_o = post_n_ord[post_n_ord["experiment_group"] == "control"]
+    specs = [
+        ("Night Conversion", t_u["night_conv"], c_u["night_conv"]),
+        ("Night Orders / User", t_u["night_orders"], c_u["night_orders"]),
+        ("Night Freq / Buyer", t_u.loc[t_u["night_orders"] > 0, "night_orders"], c_u.loc[c_u["night_orders"] > 0, "night_orders"]),
+        ("Night AOV (₹)", nt_o["gmv"], nc_o["gmv"]),
+        ("Night Var CM / Order", nt_o["var_cm"], nc_o["var_cm"]),
+        ("Night Var CM / User", t_u["night_var_cm"], c_u["night_var_cm"]),
+        ("Total Var CM / User", t_u["post_var_cm"], c_u["post_var_cm"]),
+    ]
+    rows = []
+    for name, st_s, sc_s in specs:
+        mt, mc = float(st_s.mean()), float(sc_s.mean())
+        diff = mt - mc
+        se = np.sqrt(float(st_s.var(ddof=1)) / len(st_s) + float(sc_s.var(ddof=1)) / len(sc_s))
+        _, pval = stats.ttest_ind(st_s, sc_s, equal_var=False)
+        lift = 100.0 * diff / mc if mc else 0.0
+        err = 100.0 * 1.96 * se / abs(mc) if mc else 0.0
+        rows.append({
+            "Metric": name, "Free Delivery": mt, "Control": mc,
+            "Lift %": lift, "CI_Half": err,
+            "95% CI": f"[{diff-1.96*se:+.3f}, {diff+1.96*se:+.3f}]",
+            "p-value": pval, "Sig": "Yes" if pval < 0.05 else "NS",
+        })
+    res_df = pd.DataFrame(rows)
+
+    with e_right:
+        with st.container(border=True):
+            st.markdown(
+                "<div style='font-size:15px; font-weight:600; margin-bottom:6px;'>Treatment Effect Forest Plot (±95% CI)</div>",
+                unsafe_allow_html=True,
+            )
+            f_cols = [
+                "#8B8CA8" if s == "NS" else ("#34D399" if l > 0 else "#FB7185")
+                for s, l in zip(res_df["Sig"], res_df["Lift %"])
+            ]
+            fig_for = go.Figure(go.Scatter(
+                x=res_df["Lift %"], y=res_df["Metric"], mode="markers+text",
+                text=[f" {v:+.1f}%" for v in res_df["Lift %"]], textposition="top right",
+                marker=dict(size=10, color=f_cols),
+                error_x=dict(type="data", array=res_df["CI_Half"], visible=True, color="#94A3B8", thickness=1.8),
+            ))
+            fig_for.add_vline(x=0, line_dash="dash", line_color="#475569")
+            fig_for.update_layout(
+                height=310, showlegend=False,
+                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                margin=dict(l=8, r=16, t=18, b=8),
+                xaxis=dict(title="Relative Lift (%)", gridcolor="rgba(148,163,184,0.08)", tickfont=dict(color="#8B8CA8")),
+                yaxis=dict(autorange="reversed", tickfont=dict(color="#CBD5E1")),
+            )
+            st.plotly_chart(fig_for, width="stretch", config={"displayModeBar": False})
+
+   
+    st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
+    with st.container(border=True):
+        st.dataframe(
+            res_df[["Metric", "Free Delivery", "Control", "Lift %", "95% CI", "p-value", "Sig"]],
+            width="stretch", hide_index=True,
+            column_config={
+                "Free Delivery": st.column_config.NumberColumn(format="%.4f"),
+                "Control": st.column_config.NumberColumn(format="%.4f"),
+                "Lift %": st.column_config.NumberColumn(format="%+.2f%%"),
+                "p-value": st.column_config.NumberColumn(format="%.4g"),
+            },
+        )
+
 elif page == "Data & 12 Qs":
     d_left, d_right = st.columns([0.95, 1.35], gap="medium")
 
